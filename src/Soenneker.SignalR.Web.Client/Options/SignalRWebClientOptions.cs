@@ -277,41 +277,80 @@ public sealed class SignalRWebClientOptions : ICloneable, IEquatable<SignalRWebC
 
     /// <summary>Compares configuration values without invoking callbacks or fetching credentials.</summary>
     public bool Equals(SignalRWebClientOptions? other) => other != null &&
-        Equals(HubUrl, other.HubUrl) &&
-        Equals(MaxOutstandingCallbacks, other.MaxOutstandingCallbacks) &&
-        Equals(MaxRetryAttempts, other.MaxRetryAttempts) &&
-        Equals(ReconnectIndefinitely, other.ReconnectIndefinitely) &&
-        Equals(InitialRetryDelay, other.InitialRetryDelay) &&
-        Equals(ConnectionAttemptTimeout, other.ConnectionAttemptTimeout) &&
-        Equals(AccessTokenTimeout, other.AccessTokenTimeout) &&
-        Equals(RestorationTimeout, other.RestorationTimeout) &&
-        Equals(AutomaticReconnectTimeout, other.AutomaticReconnectTimeout) &&
-        Equals(AuthenticationRetryDelay, other.AuthenticationRetryDelay) &&
-        Equals(ResumeDetectionThreshold, other.ResumeDetectionThreshold) &&
+        HubUrl == other.HubUrl &&
+        MaxOutstandingCallbacks == other.MaxOutstandingCallbacks &&
+        MaxRetryAttempts == other.MaxRetryAttempts &&
+        ReconnectIndefinitely == other.ReconnectIndefinitely &&
+        InitialRetryDelay == other.InitialRetryDelay &&
+        ConnectionAttemptTimeout == other.ConnectionAttemptTimeout &&
+        AccessTokenTimeout == other.AccessTokenTimeout &&
+        RestorationTimeout == other.RestorationTimeout &&
+        AutomaticReconnectTimeout == other.AutomaticReconnectTimeout &&
+        AuthenticationRetryDelay == other.AuthenticationRetryDelay &&
+        ResumeDetectionThreshold == other.ResumeDetectionThreshold &&
         Equals(TimeProvider, other.TimeProvider) &&
         Equals(Logger, other.Logger) &&
-        Equals(Log, other.Log) &&
+        Log == other.Log &&
         Equals(AccessTokenProvider, other.AccessTokenProvider) &&
-        Equals(EnableAuthenticationRefresh, other.EnableAuthenticationRefresh) &&
-        Equals(AuthenticationRefreshBeforeExpiration, other.AuthenticationRefreshBeforeExpiration) &&
+        EnableAuthenticationRefresh == other.EnableAuthenticationRefresh &&
+        AuthenticationRefreshBeforeExpiration == other.AuthenticationRefreshBeforeExpiration &&
         Equals(AccessTokenProviderWithCancellation, other.AccessTokenProviderWithCancellation) &&
         Equals(HttpMessageHandlerFactory, other.HttpMessageHandlerFactory) &&
-        Equals(TransportType, other.TransportType) &&
-        Equals(KeepAliveInterval, other.KeepAliveInterval) &&
-        Equals(ServerTimeout, other.ServerTimeout) &&
+        TransportType == other.TransportType &&
+        KeepAliveInterval == other.KeepAliveInterval &&
+        ServerTimeout == other.ServerTimeout &&
         Equals(RetryDelayProvider, other.RetryDelayProvider) &&
-        Equals(UseRetryJitter, other.UseRetryJitter) &&
+        UseRetryJitter == other.UseRetryJitter &&
         Equals(ConnectionClosed, other.ConnectionClosed) &&
         Equals(ConnectionReconnecting, other.ConnectionReconnecting) &&
         Equals(ConnectionReconnected, other.ConnectionReconnected) &&
         Equals(ConnectionRestored, other.ConnectionRestored) &&
         Equals(RetriesExhausted, other.RetriesExhausted) &&
         Equals(ConnectionError, other.ConnectionError) &&
-        Equals(StatefulReconnect, other.StatefulReconnect) &&
-        Equals(StatefulReconnectBufferSize, other.StatefulReconnectBufferSize) &&
-        (Headers?.Count ?? 0) == (other.Headers?.Count ?? 0) &&
-        (Headers == null || Headers.All(pair => other.Headers != null && other.Headers.Any(candidate =>
-            string.Equals(pair.Key, candidate.Key, StringComparison.OrdinalIgnoreCase) && pair.Value == candidate.Value)));
+        StatefulReconnect == other.StatefulReconnect &&
+        StatefulReconnectBufferSize == other.StatefulReconnectBufferSize &&
+        HeadersEqual(Headers, other.Headers);
+
+    private static bool HeadersEqual(IDictionary<string, string>? left, IDictionary<string, string>? right)
+    {
+        if (ReferenceEquals(left, right)) return true;
+        if ((left?.Count ?? 0) != (right?.Count ?? 0)) return false;
+        if (left is null || left.Count == 0) return true;
+        if (right is null) return false;
+
+        if (left is Dictionary<string, string> headers)
+        {
+            foreach (var pair in headers)
+                if (!ContainsHeader(right, pair)) return false;
+        }
+        else
+        {
+            foreach (var pair in left)
+                if (!ContainsHeader(right, pair)) return false;
+        }
+        return true;
+    }
+
+    private static bool ContainsHeader(IDictionary<string, string> headers, KeyValuePair<string, string> pair)
+    {
+        // Names are case-insensitive even when the supplied dictionary uses ordinal keys.
+        if (headers is Dictionary<string, string> dictionary)
+        {
+            if (ReferenceEquals(dictionary.Comparer, StringComparer.OrdinalIgnoreCase))
+                return dictionary.TryGetValue(pair.Key, out string? value) && pair.Value == value;
+
+            foreach (var candidate in dictionary)
+                if (string.Equals(pair.Key, candidate.Key, StringComparison.OrdinalIgnoreCase) && pair.Value == candidate.Value)
+                    return true;
+        }
+        else
+        {
+            foreach (var candidate in headers)
+                if (string.Equals(pair.Key, candidate.Key, StringComparison.OrdinalIgnoreCase) && pair.Value == candidate.Value)
+                    return true;
+        }
+        return false;
+    }
 
     public override bool Equals(object? obj) => obj is SignalRWebClientOptions other && Equals(other);
     public override int GetHashCode() => HashCode.Combine(HubUrl, MaxRetryAttempts, MaxOutstandingCallbacks);
