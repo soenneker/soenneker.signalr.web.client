@@ -47,8 +47,8 @@
 
     <ItemGroup>
         <PackageReference Include="Microsoft.AspNetCore.SignalR.Client" Version="11.0.1" />
-        <PackageReference Include="Soenneker.Asyncs.Semaphores" Version="11.0.53" />
-        <PackageReference Include="Soenneker.Asyncs.Locks" Version="11.0.143" />
+        <PackageReference Include="Soenneker.Asyncs.Semaphores" Version="11.0.55" />
+        <PackageReference Include="Soenneker.Asyncs.Locks" Version="11.0.144" />
         <PackageReference Include="Soenneker.Atomics.ValueBools" Version="11.0.62" />
     </ItemGroup>
 </Project>
