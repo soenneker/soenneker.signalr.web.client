@@ -320,6 +320,14 @@ public sealed class SignalRWebClientOptions : ICloneable, IEquatable<SignalRWebC
 
         if (left is Dictionary<string, string> headers)
         {
+            if (headers.Count == 1 && right is Dictionary<string, string> single)
+            {
+                var a = headers.GetEnumerator();
+                var b = single.GetEnumerator();
+                return a.MoveNext() && b.MoveNext() && string.Equals(a.Current.Key, b.Current.Key, StringComparison.OrdinalIgnoreCase) &&
+                       a.Current.Value == b.Current.Value;
+            }
+
             foreach (var pair in headers)
                 if (!ContainsHeader(right, pair)) return false;
         }
@@ -338,6 +346,11 @@ public sealed class SignalRWebClientOptions : ICloneable, IEquatable<SignalRWebC
         {
             if (ReferenceEquals(dictionary.Comparer, StringComparer.OrdinalIgnoreCase))
                 return dictionary.TryGetValue(pair.Key, out string? value) && pair.Value == value;
+
+            // A miss may still match a differently cased key, even with ordinal dictionaries.
+            if ((ReferenceEquals(dictionary.Comparer, StringComparer.Ordinal) || ReferenceEquals(dictionary.Comparer, EqualityComparer<string>.Default)) &&
+                dictionary.TryGetValue(pair.Key, out string? exact) && exact == pair.Value)
+                return true;
 
             foreach (var candidate in dictionary)
                 if (string.Equals(pair.Key, candidate.Key, StringComparison.OrdinalIgnoreCase) && pair.Value == candidate.Value)
