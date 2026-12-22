@@ -10,6 +10,26 @@ public sealed class SignalRCallbackBoundsTests
     private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(15);
 
     [Test]
+    [Arguments(false, false)]
+    [Arguments(true, false)]
+    [Arguments(false, true)]
+    [Arguments(true, true)]
+    public async Task Unstarted_client_reports_no_callbacks_before_and_after_disposal(bool token, bool restore)
+    {
+        var options = new Options.SignalRWebClientOptions { HubUrl = "http://localhost/hub" };
+        if (token) options.AccessTokenProvider = static () => Task.FromResult("token");
+        if (restore) options.ConnectionRestored = static _ => Task.CompletedTask;
+
+        await using var client = new SignalRWebClient(options);
+        SignalRClientStatus status = await client.GetStatus();
+        await Assert.That(status.OutstandingTokenCallbacks).IsEqualTo(0);
+        await Assert.That(status.OutstandingRestorationCallbacks).IsEqualTo(0);
+        await Assert.That(status.AbandonedCallbacks).IsEqualTo(0);
+        await client.DisposeAsync();
+        await Assert.That((await client.GetStatus()).Phase).IsEqualTo(SignalRRecoveryPhase.Disposed);
+    }
+
+    [Test]
     [Arguments(false)]
     [Arguments(true)]
     public async ValueTask Abandoned_callbacks_are_bounded_across_restart_and_release_capacity(bool tokenProvider, CancellationToken cancellationToken)

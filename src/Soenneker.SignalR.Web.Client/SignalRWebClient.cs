@@ -18,7 +18,7 @@ public sealed class SignalRWebClient : ISignalRWebClient
     public HubConnection Connection { get; }
     private readonly SignalRWebClientOptions _options;
     private readonly AsyncLock _gate = new();
-    private readonly AsyncLocal<CallbackScope?> _callbackScope = new();
+    private readonly AsyncLocal<CallbackScope?>? _callbackScope;
     private Recovery? _recovery;
     private Task? _stopTask;
     private Task? _resumeTask;
@@ -32,11 +32,11 @@ public sealed class SignalRWebClient : ISignalRWebClient
     private Func<Exception?, Task> _closedHandler = null!;
     private Func<Exception?, Task> _reconnectingHandler = null!;
     private Func<string?, Task> _reconnectedHandler = null!;
-    private readonly CancellationTokenSource _monitorCancellation = new();
+    private CancellationTokenSource? _monitorCancellation;
     private Task? _monitor;
     private DateTimeOffset _lastRestoredAt;
-    private readonly CallbackTracker _tokenCallbacks;
-    private readonly CallbackTracker _restorationCallbacks;
+    private readonly CallbackTracker? _tokenCallbacks;
+    private readonly CallbackTracker? _restorationCallbacks;
     private readonly object _diagnosticsGate = new();
     private SignalRRecoveryPhase _phase = SignalRRecoveryPhase.Stopped;
     private Exception? _lastFailure;
@@ -93,13 +93,13 @@ public sealed class SignalRWebClient : ISignalRWebClient
             {
                 TransportState = Connection.State,
                 IsReady = ready,
-                Phase = phase ?? (ready ? SignalRRecoveryPhase.Ready : _tokenCallbacks.Saturated || _restorationCallbacks.Saturated
+                Phase = phase ?? (ready ? SignalRRecoveryPhase.Ready : _tokenCallbacks?.Saturated == true || _restorationCallbacks?.Saturated == true
                     ? SignalRRecoveryPhase.WaitingForCallback : _phase),
                 LastFailure = _lastFailure, RetryCount = _retryCount, FailureCount = _failureCount, NextRetryAt = phase != null ? null : _nextRetryAt,
                 LastRestoredAt = _lastRestoredAt == default ? null : _lastRestoredAt,
-                OutstandingTokenCallbacks = _tokenCallbacks.Outstanding,
-                OutstandingRestorationCallbacks = _restorationCallbacks.Outstanding,
-                AbandonedCallbacks = _tokenCallbacks.Abandoned + _restorationCallbacks.Abandoned
+                OutstandingTokenCallbacks = _tokenCallbacks?.Outstanding ?? 0,
+                OutstandingRestorationCallbacks = _restorationCallbacks?.Outstanding ?? 0,
+                AbandonedCallbacks = (_tokenCallbacks?.Abandoned ?? 0) + (_restorationCallbacks?.Abandoned ?? 0)
             };
     }
 
@@ -128,12 +128,17 @@ public sealed class SignalRWebClient : ISignalRWebClient
         ArgumentNullException.ThrowIfNull(options.TimeProvider);
         if (options.MaxOutstandingCallbacks is < 1 or > 1024) throw new ArgumentOutOfRangeException(nameof(options.MaxOutstandingCallbacks));
         _options = options;
-        _tokenCallbacks = new CallbackTracker(options.MaxOutstandingCallbacks, ex => Log(LogLevel.Error, ex, "Abandoned token callback failed."));
-        _restorationCallbacks = new CallbackTracker(options.MaxOutstandingCallbacks, ex => Log(LogLevel.Error, ex, "Abandoned restoration callback failed."));
+        if (options.AccessTokenProvider is not null || options.AccessTokenProviderWithCancellation is not null)
+            _tokenCallbacks = new CallbackTracker(options.MaxOutstandingCallbacks, ex => Log(LogLevel.Error, ex, "Abandoned token callback failed."));
+        if (options.ConnectionRestored is not null)
+        {
+            _callbackScope = new AsyncLocal<CallbackScope?>();
+            _restorationCallbacks = new CallbackTracker(options.MaxOutstandingCallbacks, ex => Log(LogLevel.Error, ex, "Abandoned restoration callback failed."));
+        }
 
         IHubConnectionBuilder builder = new HubConnectionBuilder().WithUrl(options.HubUrl, http =>
         {
-            if (options.AccessTokenProvider is not null || options.AccessTokenProviderWithCancellation is not null)
+            if (_tokenCallbacks is not null)
                 http.AccessTokenProvider = GetAccessToken;
             if (options.Headers is not null)
                 foreach (KeyValuePair<string, string> header in options.Headers) http.Headers.Add(header.Key, header.Value);
@@ -191,7 +196,7 @@ public sealed class SignalRWebClient : ISignalRWebClient
         {
             using var timeout = CancelAfterSafely(cancellation, _options.AccessTokenTimeout);
             cancellation.Token.ThrowIfCancellationRequested();
-            return await _tokenCallbacks.Invoke(() => _options.AccessTokenProviderWithCancellation is { } provider
+            return await _tokenCallbacks!.Invoke(() => _options.AccessTokenProviderWithCancellation is { } provider
                 ? provider(cancellation.Token) : _options.AccessTokenProvider!(), cancellation.Token).ConfigureAwait(false);
         }
     }
@@ -222,7 +227,7 @@ public sealed class SignalRWebClient : ISignalRWebClient
                     EnableLocked();
                     Recovery recovery = EnsureRecoveryLocked();
                     // A restoration callback can ensure the connection without awaiting itself.
-                    if (_callbackScope.Value is { Active: true } scope && scope.Recovery == recovery)
+                    if (_callbackScope?.Value is { Active: true } scope && scope.Recovery == recovery)
                     {
                         if (requireReady) throw new InvalidOperationException("ConnectionRestored cannot await its own readiness. Use Connection directly inside restoration.");
                         return;
@@ -268,12 +273,15 @@ public sealed class SignalRWebClient : ISignalRWebClient
         }
         _enabled = true;
         if (_options.ResumeDetectionThreshold != null && _monitor == null)
+        {
+            _monitorCancellation = new CancellationTokenSource();
             _monitor = Task.Run(MonitorSuspension);
+        }
     }
 
     private async Task MonitorSuspension()
     {
-        CancellationToken token = _monitorCancellation.Token;
+        CancellationToken token = _monitorCancellation!.Token;
         DateTimeOffset previous = _options.TimeProvider.GetUtcNow();
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(5), _options.TimeProvider);
         try
@@ -307,7 +315,7 @@ public sealed class SignalRWebClient : ISignalRWebClient
         {
             ObjectDisposedException.ThrowIf(_disposed.Value, this);
             // A restoration running as part of resume must not join the resume that is waiting for it.
-            if (_callbackScope.Value is { Active: true } scope && scope.Recovery == _recovery && _resumeTask is { IsCompleted: false }) return;
+            if (_callbackScope?.Value is { Active: true } scope && scope.Recovery == _recovery && _resumeTask is { IsCompleted: false }) return;
             if (_resumeTask is { IsCompleted: false }) pending = _resumeTask;
             else
             {
@@ -709,9 +717,9 @@ public sealed class SignalRWebClient : ISignalRWebClient
         var scope = new CallbackScope(recovery);
         try
         {
-            _callbackScope.Value = scope;
+            _callbackScope!.Value = scope;
             string? connectionId = Connection.ConnectionId;
-            await _restorationCallbacks.Invoke(async () =>
+            await _restorationCallbacks!.Invoke(async () =>
             {
                 await callback(new SignalRConnectionRestoredContext(connectionId, isReconnect, cancellation.Token)).ConfigureAwait(false);
                 return true;
@@ -738,7 +746,7 @@ public sealed class SignalRWebClient : ISignalRWebClient
         {
             SignalRClientMetrics.Restoration(_options.TimeProvider.GetElapsedTime(restorationStarted).TotalSeconds);
             scope.Active = false;
-            _callbackScope.Value = null;
+            _callbackScope!.Value = null;
             using (await _gate.Lock().ConfigureAwait(false))
                 if (recovery.Restoration == cancellation) recovery.Restoration = null;
         }
@@ -792,10 +800,13 @@ public sealed class SignalRWebClient : ISignalRWebClient
             }
             finally
             {
-                await _monitorCancellation.CancelAsync().ConfigureAwait(false);
-                if (_monitor != null) await _monitor.ConfigureAwait(false);
+                if (_monitorCancellation is not null)
+                {
+                    await _monitorCancellation.CancelAsync().ConfigureAwait(false);
+                    if (_monitor is not null) await _monitor.ConfigureAwait(false);
+                    _monitorCancellation.Dispose();
+                }
                 SignalRClientMetrics.ClientRemoved();
-                _monitorCancellation.Dispose();
                 _sessionCancellation.Dispose();
                 await _gate.DisposeAsync().ConfigureAwait(false);
             }
